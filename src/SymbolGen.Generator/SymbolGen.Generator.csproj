@@ -5,8 +5,8 @@
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsPackable>true</IsPackable>
     <PackageId>SymbolGen</PackageId>
-    <PackageVersion>0.1.0-local.p7.1</PackageVersion>
-    <Description>Generate C# constants and enums from JSON at compile time.</Description>
+    <PackageVersion>0.1.0-local.p10.1</PackageVersion>
+    <Description>Generate C# constants and enums from JSON, XML or CSV at compile time.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>

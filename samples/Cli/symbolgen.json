@@ -1,0 +1,8 @@
+{
+  "Input": "Keys.json",
+  "Output": "Generated/Keys.g.cs",
+  "Namespace": "Example",
+  "ClassName": "Keys",
+  "NameField": "Name",
+  "ValueField": "Value"
+}

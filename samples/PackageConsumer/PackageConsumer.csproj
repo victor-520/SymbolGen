@@ -5,8 +5,19 @@
     <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="SymbolGen" Version="0.1.0-local.p7.1" PrivateAssets="all" />
+    <PackageReference Include="SymbolGen" Version="0.1.0-local.p10.1" PrivateAssets="all" />
     <SymbolGen Include="Keys*.json" Namespace="Example" ClassName="Keys"
                NameField="Name" ValueField="Value" />
+    <SymbolGen Include="Variables.xml" Namespace="Example" ClassName="VariableKeys"
+               Collection="/Variables/Variable" NameField="@Name" ValueField="@Address"
+               DescriptionField="@Description" />
+    <SymbolGen Include="Limits.xml" Namespace="Example" ClassName="Limits"
+               Collection="/Config/Limits/Limit" NameField="Name" ValueField="Value" ValueType="int" />
+    <SymbolGen Include="States.xml" Namespace="Example" ClassName="State"
+               Collection="/States/State" NameField="@Name" ValueField="Code" OutputKind="Enum" />
+    <SymbolGen Include="ErrorCodes.csv" Namespace="Example" ClassName="ErrorCodes"
+               NameField="Name" ValueField="Code" DescriptionField="Message" ValueType="int" />
+    <SymbolGen Include="Labels.csv" Namespace="Example" ClassName="Labels"
+               NameField="Name" ValueField="Text" Delimiter="Semicolon" />
   </ItemGroup>
 </Project>

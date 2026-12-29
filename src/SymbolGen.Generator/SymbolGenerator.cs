@@ -4,12 +4,11 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Text;
 using SymbolGen.Core;
-using OutputKind = SymbolGen.Core.OutputKind;
 
 namespace SymbolGen.Generator;
 
 /// <summary>
-/// 按文件映射 JSON 数据并向当前编译添加常量类或枚举
+/// 按文件映射 JSON、XML 或 CSV 数据并向当前编译添加常量类或枚举
 /// </summary>
 [Generator(LanguageNames.CSharp)]
 public sealed class SymbolGenerator : IIncrementalGenerator
@@ -42,10 +41,7 @@ public sealed class SymbolGenerator : IIncrementalGenerator
                 {
                     var groups = items.GroupBy(item => item.File.Path, StringComparer.Ordinal);
                     var targets = items
-                        .Where(item =>
-                            item.Config.Mapping != null
-                            && item.File.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-                        )
+                        .Where(item => item.Config.Mapping != null && Supports(item.File.Path))
                         .ToLookup(
                             item => Target(item.Config.Mapping!),
                             item => item.File.Path,
@@ -64,17 +60,12 @@ public sealed class SymbolGenerator : IIncrementalGenerator
                                     "InvalidConfiguration",
                                     "同一文件只能配置一次 SymbolGen"
                                 );
-                            if (
-                                !input.File.Path.EndsWith(
-                                    ".json",
-                                    StringComparison.OrdinalIgnoreCase
-                                )
-                            )
+                            if (!Supports(input.File.Path))
                                 return (
                                     input.File,
                                     null,
                                     "UnsupportedFormat",
-                                    "当前仅支持 .json，请转换输入格式或安装相应扩展"
+                                    "当前仅支持 .json、.xml 和 .csv，请转换输入格式或安装相应扩展"
                                 );
                             if (input.Config.Error is { } error)
                                 return (input.File, null, "InvalidConfiguration", error);
@@ -85,7 +76,7 @@ public sealed class SymbolGenerator : IIncrementalGenerator
                                     input.File,
                                     null,
                                     "TargetConflict",
-                                    $"与 {other} 同时生成 {target}，请修改 Namespace 或 ClassName"
+                                    $"与 {GeneratorDiagnostics.DisplayPath(other)} 同时生成 {target}，请修改 Namespace 或 ClassName"
                                 );
                             return (input.File, mapping, "", "");
                         })
@@ -101,7 +92,7 @@ public sealed class SymbolGenerator : IIncrementalGenerator
                     var (file, mapping, code, message) = input;
                     if (mapping is null)
                         return (file.Path, Result: Failure(file.Path, code, message));
-                    var text = file.GetText(token);
+                    var text = ReadSnapshot(file, token);
                     token.ThrowIfCancellationRequested();
                     return (
                         file.Path,
@@ -111,7 +102,11 @@ public sealed class SymbolGenerator : IIncrementalGenerator
                                 "UnreadableFile",
                                 "无法读取输入，请检查路径和访问权限"
                             )
-                            : JsonSymbolReader.Read(text.ToString(), mapping, file.Path)
+                        : file.Path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+                            ? XmlSymbolReader.Read(text.ToString(), mapping, file.Path)
+                        : file.Path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+                            ? CsvSymbolReader.Read(text.ToString(), mapping, file.Path)
+                        : JsonSymbolReader.Read(text.ToString(), mapping, file.Path)
                     );
                 }
             )
@@ -153,7 +148,7 @@ public sealed class SymbolGenerator : IIncrementalGenerator
                 var text =
                     mapping == null || errors[0].Code == "UnreadableFile"
                         ? null
-                        : file.GetText(output.CancellationToken);
+                        : ReadSnapshot(file, output.CancellationToken);
                 GeneratorDiagnostics.Report(output, file.Path, text, mapping, errors);
             }
         );
@@ -161,7 +156,39 @@ public sealed class SymbolGenerator : IIncrementalGenerator
     #endregion
 
 
+    #region 输入读取
+    /// <summary>
+    /// 隔离单个文件的读取失败，保留宿主取消和其他异常的原始语义
+    /// </summary>
+    /// <param name="file">已启用的附加文件</param>
+    /// <param name="token">宿主取消信号</param>
+    /// <returns>宿主快照，文件不可读时为空</returns>
+    private static SourceText? ReadSnapshot(AdditionalText file, CancellationToken token)
+    {
+        try
+        {
+            return file.GetText(token);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            token.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+    #endregion
+
+
     #region 文件配置
+    /// <summary>
+    /// 限定参与目标冲突检查和解析的输入格式
+    /// </summary>
+    /// <param name="path">附加文件路径</param>
+    /// <returns>当前生成器是否支持该文件</returns>
+    private static bool Supports(string path) =>
+        path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// 去除逐字标识符前缀，按编译后的类型名判重
     /// </summary>
@@ -184,61 +211,7 @@ public sealed class SymbolGenerator : IIncrementalGenerator
             return default;
         if (!enabled.Equals("true", StringComparison.OrdinalIgnoreCase))
             return (null, "Enabled 必须为 true 或 false");
-        var ns = Read("Namespace");
-        var type = Read("ClassName");
-        var name = Read("NameField");
-        var value = Read("ValueField");
-        if (ns.Length == 0 || type.Length == 0 || name.Length == 0 || value.Length == 0)
-            return (null, "必须指定 Namespace、ClassName、NameField 和 ValueField");
-
-        var output = Read("Output").ToLowerInvariant() switch
-        {
-            "" or "constants" => OutputKind.Constants,
-            "enum" => OutputKind.Enum,
-            _ => (OutputKind?)null,
-        };
-        var kind = Read("ValueType").ToLowerInvariant() switch
-        {
-            "" => output == OutputKind.Enum ? SymbolValueKind.Int32 : SymbolValueKind.String,
-            "string" => SymbolValueKind.String,
-            "int" or "int32" => SymbolValueKind.Int32,
-            "long" or "int64" => SymbolValueKind.Int64,
-            "bool" or "boolean" => SymbolValueKind.Boolean,
-            _ => (SymbolValueKind?)null,
-        };
-        var style = Read("NameStyle").ToLowerInvariant() switch
-        {
-            "" or "preserve" => NamingRule.Preserve,
-            "pascalcase" => NamingRule.PascalCase,
-            _ => (NamingRule?)null,
-        };
-        if (output is null)
-            return (null, "OutputKind 必须为 Constants 或 Enum");
-        if (kind is null)
-            return (null, "ValueType 必须为 string、int、long 或 bool");
-        if (style is null)
-            return (null, "NameStyle 必须为 Preserve 或 PascalCase");
-        if (output == OutputKind.Enum && kind != SymbolValueKind.Int32)
-            return (null, "OutputKind 为 Enum 时请将 ValueType 设为 int 或留空");
-        var description = Read("DescriptionField");
-        return (
-            new JsonMapping(
-                ns,
-                type,
-                name,
-                value,
-                Read("Collection"),
-                description.Length == 0
-                    ? null
-                    : new ValueList<string>(
-                        description.Split(',').Select(static field => field.Trim())
-                    ),
-                kind.Value,
-                style.Value,
-                output.Value
-            ),
-            null
-        );
+        return JsonMapping.Parse(Read);
     }
 
     /// <summary>

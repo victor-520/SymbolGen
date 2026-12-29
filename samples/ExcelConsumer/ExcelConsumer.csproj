@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net8.0;net8.0-windows</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <SymbolGenNamespace>Example</SymbolGenNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SymbolGen" Version="0.1.0-local.p10.1" PrivateAssets="all" />
+    <PackageReference Include="SymbolGen.Excel" Version="0.1.0-local.p11.1" PrivateAssets="all" />
+    <SymbolGen Include="ErrorCodes.xlsx" SheetName="故障码" HeaderRow="2"
+               ClassName="ErrorCodes" NameField="Name" ValueField="Code"
+               DescriptionField="Description" ValueType="int" />
+    <SymbolGen Include="States.xlsx" SheetName="状态" ClassName="State"
+               NameField="Key" ValueField="Value" OutputKind="Enum" />
+  </ItemGroup>
+</Project>

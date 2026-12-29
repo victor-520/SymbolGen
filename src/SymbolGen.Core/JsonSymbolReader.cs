@@ -1,16 +1,17 @@
 using System.Text;
 using System.Text.Json;
+using static SymbolGen.Core.SymbolRows;
 
 namespace SymbolGen.Core;
 
 /// <summary>
-/// 指定 JSON 集合、行字段与目标类型的对应关系
+/// 指定 JSON、XML 或 CSV 数据源、行字段与目标类型的对应关系
 /// </summary>
 /// <param name="Namespace">目标命名空间</param>
 /// <param name="TypeName">目标类型名称</param>
 /// <param name="NameField">成员名字段</param>
 /// <param name="ValueField">原始值字段，可与名称共用</param>
-/// <param name="Collection">点分隔的对象属性路径，空串表示根数组</param>
+/// <param name="Collection">JSON 点分路径或 XML 绝对元素路径，JSON 根数组及 CSV 使用空串</param>
 /// <param name="DescriptionFields">按顺序组合的说明字段，未配置时由生成器补全说明</param>
 /// <param name="ValueKind">目标值类型</param>
 /// <param name="Naming">生成时使用的成员命名规则</param>
@@ -25,7 +26,85 @@ public sealed record JsonMapping(
     SymbolValueKind ValueKind = SymbolValueKind.String,
     NamingRule Naming = NamingRule.Preserve,
     OutputKind Output = OutputKind.Constants
-);
+)
+{
+    #region Prop
+    /// <summary>
+    /// CSV 列分隔符，留空时使用英文逗号
+    /// </summary>
+    public string Delimiter { get; init; } = "";
+    #endregion
+
+
+    #region 映射配置
+    /// <summary>
+    /// 统一编译器和命令行的字段、输出类型及命名规则
+    /// </summary>
+    /// <param name="read">按配置名读取去除首尾空白的值，缺省返回空串</param>
+    /// <returns>映射配置或首个配置错误</returns>
+    public static (JsonMapping? Mapping, string? Error) Parse(Func<string, string> read)
+    {
+        var ns = read("Namespace");
+        var type = read("ClassName");
+        var name = read("NameField");
+        var value = read("ValueField");
+        if (ns.Length == 0 || type.Length == 0 || name.Length == 0 || value.Length == 0)
+            return (null, "必须指定 Namespace、ClassName、NameField 和 ValueField");
+
+        var output = read("Output").ToLowerInvariant() switch
+        {
+            "" or "constants" => OutputKind.Constants,
+            "enum" => OutputKind.Enum,
+            _ => (OutputKind?)null,
+        };
+        var kind = read("ValueType").ToLowerInvariant() switch
+        {
+            "" => output == OutputKind.Enum ? SymbolValueKind.Int32 : SymbolValueKind.String,
+            "string" => SymbolValueKind.String,
+            "int" or "int32" => SymbolValueKind.Int32,
+            "long" or "int64" => SymbolValueKind.Int64,
+            "bool" or "boolean" => SymbolValueKind.Boolean,
+            _ => (SymbolValueKind?)null,
+        };
+        var style = read("NameStyle").ToLowerInvariant() switch
+        {
+            "" or "preserve" => NamingRule.Preserve,
+            "pascalcase" => NamingRule.PascalCase,
+            _ => (NamingRule?)null,
+        };
+        if (output is null)
+            return (null, "OutputKind 必须为 Constants 或 Enum");
+        if (kind is null)
+            return (null, "ValueType 必须为 string、int、long 或 bool");
+        if (style is null)
+            return (null, "NameStyle 必须为 Preserve 或 PascalCase");
+        if (output == OutputKind.Enum && kind != SymbolValueKind.Int32)
+            return (null, "OutputKind 为 Enum 时请将 ValueType 设为 int 或留空");
+        var description = read("DescriptionField");
+        return (
+            new JsonMapping(
+                ns,
+                type,
+                name,
+                value,
+                read("Collection"),
+                description.Length == 0
+                    ? null
+                    : new ValueList<string>(
+                        description.Split(',').Select(static field => field.Trim())
+                    ),
+                kind.Value,
+                style.Value,
+                output.Value
+            )
+            {
+                Delimiter = read("Delimiter"),
+            },
+            null
+        );
+    }
+    #endregion
+}
 
 /// <summary>
 /// 从 JSON 文本提取原始成员，名称转换和目标值校验留给生成阶段
@@ -84,40 +163,20 @@ public static class JsonSymbolReader
             if (array.GetArrayLength() == 0)
                 return Failure("MissingMembers", "至少需要一个成员", location);
 
-            var members = new List<SymbolMember>();
-            var errors = new List<ValidationError>();
+            var rows = new SymbolRows(mapping, location);
             int index = 0;
             foreach (var row in array.EnumerateArray())
             {
                 var at = new SourceLocation($"{source}#{mapping.Collection}[{index++}]");
                 if (row.ValueKind != JsonValueKind.Object)
                 {
-                    errors.Add(new("InvalidRow", "数组成员必须是对象", at));
+                    rows.Errors.Add(new("InvalidRow", "数组成员必须是对象", at));
                     continue;
                 }
 
-                var name = ReadField(row, mapping.NameField, at, errors);
-                var value =
-                    mapping.ValueField == mapping.NameField
-                        ? name
-                        : ReadField(row, mapping.ValueField, at, errors);
-                var description = mapping.DescriptionFields is { Count: > 0 } fields
-                    ? string.Join("；", fields.Select(field => ReadField(row, field, at, errors)))
-                    : null;
-                members.Add(new(name, value, mapping.ValueKind, description, at));
+                rows.Add(at, field => ReadField(row, field, at, rows.Errors));
             }
-            SymbolModel? model =
-                errors.Count == 0
-                    ? new(
-                        mapping.Namespace,
-                        mapping.TypeName,
-                        mapping.Output,
-                        new(members),
-                        mapping.Naming,
-                        location
-                    )
-                    : null;
-            return new(model, new(errors));
+            return rows.Finish();
         }
         catch (JsonException error)
         {
@@ -137,12 +196,14 @@ public static class JsonSymbolReader
     /// 在按名称查找前检查所有对象，避免同名属性覆盖早先的值
     /// </summary>
     /// <param name="element">当前节点，深度由解析器限制</param>
+    /// <param name="names">同一数组内顺序复用的属性集合，嵌套对象单独检查</param>
     /// <returns>首个重复的属性名，无重复时为空引用</returns>
-    private static string? FindDuplicate(JsonElement element)
+    private static string? FindDuplicate(JsonElement element, HashSet<string>? names = null)
     {
         if (element.ValueKind == JsonValueKind.Object)
         {
-            var names = new HashSet<string>(StringComparer.Ordinal);
+            names ??= new HashSet<string>(StringComparer.Ordinal);
+            names.Clear();
             foreach (var property in element.EnumerateObject())
             {
                 if (!names.Add(property.Name))
@@ -153,9 +214,17 @@ public static class JsonSymbolReader
         }
         else if (element.ValueKind == JsonValueKind.Array)
         {
+            HashSet<string>? siblingNames = null;
             foreach (var item in element.EnumerateArray())
-                if (FindDuplicate(item) is { } duplicate)
+            {
+                if (item.ValueKind == JsonValueKind.Object)
+                    siblingNames ??= new HashSet<string>(StringComparer.Ordinal);
+                if (FindDuplicate(item, siblingNames) is { } duplicate)
                     return duplicate;
+                // 避免宽对象的大集合在后续每个窄行上反复清零。
+                if (siblingNames?.Count > 64)
+                    siblingNames = null;
+            }
         }
         return null;
     }
@@ -190,18 +259,5 @@ public static class JsonSymbolReader
             errors.Add(new("InvalidFieldValue", $"字段“{field}”必须是字符串、数字或布尔值", at));
         return null;
     }
-    #endregion
-
-
-    #region 读取诊断
-    /// <summary>
-    /// 为阻止继续读取的问题构造无模型结果
-    /// </summary>
-    /// <param name="code">稳定的问题代码</param>
-    /// <param name="message">问题说明</param>
-    /// <param name="location">输入或成员位置</param>
-    /// <returns>仅包含当前诊断的结果</returns>
-    private static ValidationResult Failure(string code, string message, SourceLocation location) =>
-        new(null, new([new ValidationError(code, message, location)]));
     #endregion
 }

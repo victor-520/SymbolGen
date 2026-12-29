@@ -37,11 +37,11 @@ internal static class GeneratorDiagnostics
     );
 
     /// <summary>
-    /// JSON 格式错误或属性重复
+    /// 输入格式错误或属性重复
     /// </summary>
     private static readonly DiagnosticDescriptor Syntax = new(
         "SG0003",
-        "JSON 格式错误或属性重复",
+        "输入格式错误或属性重复",
         "{0} {1}：{2}",
         "SymbolGen",
         DiagnosticSeverity.Error,
@@ -148,7 +148,15 @@ internal static class GeneratorDiagnostics
 
     #region 诊断报告
     /// <summary>
-    /// 仅在失败时重新定位 JSON 成员，保留重复声明的首次出现位置
+    /// 消息中仅保留绝对路径的文件名，导航仍使用原路径
+    /// </summary>
+    /// <param name="path">宿主提供的输入路径</param>
+    /// <returns>用于诊断正文的路径</returns>
+    internal static string DisplayPath(string path) =>
+        Path.IsPathRooted(path) ? Path.GetFileName(path) : path;
+
+    /// <summary>
+    /// 在失败时转换 XML、CSV 位置或重新定位 JSON 成员，保留重复声明的首次出现位置
     /// </summary>
     /// <param name="context">当前生成上下文</param>
     /// <param name="path">实际输入路径</param>
@@ -165,7 +173,11 @@ internal static class GeneratorDiagnostics
     {
         var rows = new Dictionary<string, (int Offset, bool Empty)>(StringComparer.Ordinal);
         int start = 0;
-        if (text != null && mapping != null)
+        if (
+            text != null
+            && mapping != null
+            && path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+        )
             start = Locate(
                 text.ToString(),
                 path,
@@ -175,9 +187,33 @@ internal static class GeneratorDiagnostics
                 context.CancellationToken
             );
 
-        Location At(SourceLocation? source)
+        var csv = new Dictionary<string, (int Name, int Value)>(StringComparer.Ordinal);
+        if (
+            text != null
+            && mapping != null
+            && path.EndsWith(".csv", StringComparison.OrdinalIgnoreCase)
+            && errors.Any(e => e.Location?.Source != path)
+        )
+            CsvSymbolReader.Read(text.ToString(), mapping, path, csv);
+
+        Location At(SourceLocation? source, bool value = false)
         {
             var offset = rows.TryGetValue(source?.Source ?? "", out var row) ? row.Offset : start;
+            if (
+                text != null
+                && !path.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                && source?.Line is int line
+                && line > 0
+                && line <= text.Lines.Count
+            )
+            {
+                var current = text.Lines[line - 1];
+                offset =
+                    current.Start
+                    + Math.Min(current.Span.Length, Math.Max(0, (source.Column ?? 1) - 1));
+            }
+            if (csv.TryGetValue(source?.Source ?? "", out var cell))
+                offset = value ? cell.Value : cell.Name;
             var span = new TextSpan(offset, 0);
             return Location.Create(path, span, text?.Lines.GetLinePositionSpan(span) ?? default);
         }
@@ -186,15 +222,24 @@ internal static class GeneratorDiagnostics
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var origin = error.Location?.Source ?? path;
-            var empty = rows.TryGetValue(origin, out var row) && row.Empty;
+            var empty =
+                error.Code == "EmptyName" || rows.TryGetValue(origin, out var row) && row.Empty;
             var rule = error.Code switch
             {
                 "UnreadableFile" => Unreadable,
-                "InvalidJson" or "EmptyJson" or "DuplicateProperty" => Syntax,
-                "InvalidCollection" or "MissingMembers" => Collection,
+                "InvalidJson"
+                or "EmptyJson"
+                or "InvalidCsv"
+                or "InvalidHeader"
+                or "EmptyCsv"
+                or "InvalidXml"
+                or "EmptyXml"
+                or "XmlNamespace"
+                or "DuplicateProperty" => Syntax,
+                "InvalidCollection" or "MissingMembers" or "EmptyCsvData" => Collection,
                 "MissingField" or "InvalidFieldValue" or "InvalidRow" or "InvalidDescription" =>
                     Field,
-                "InvalidName" when empty => EmptyName,
+                "InvalidName" or "EmptyName" when empty => EmptyName,
                 "DuplicateName" or "NameConflict" or "ReservedName" => Conflict,
                 "InvalidValue" or "MissingValue" => Conversion,
                 "InvalidNamespace" or "InvalidTypeName" or "InvalidName" => Identifier,
@@ -204,23 +249,28 @@ internal static class GeneratorDiagnostics
             };
             var message = error.Code switch
             {
-                "InvalidName" when empty => $"请填写名称字段“{mapping!.NameField}”",
+                "InvalidName" or "EmptyName" when empty => $"请填写名称字段“{mapping!.NameField}”",
                 "InvalidName" or "DuplicateName" or "NameConflict" or "ReservedName" =>
                     $"{error.Message}，请修改字段“{mapping!.NameField}”",
-                "InvalidValue" =>
+                "InvalidValue" or "MissingValue" =>
                     $"{error.Message}，请检查字段“{mapping!.ValueField}”是否符合 {mapping.ValueKind}",
                 "InvalidCollection" or "MissingMembers" =>
-                    $"{error.Message}，请检查 Collection 数组路径“{mapping!.Collection}”",
+                    $"{error.Message}，请检查 Collection 集合路径“{mapping!.Collection}”",
                 "InvalidDescription" => $"{error.Message}，请检查 DescriptionField",
                 _ => error.Message,
             };
             context.ReportDiagnostic(
                 Diagnostic.Create(
                     rule,
-                    At(error.Location),
+                    At(error.Location, error.Code is "InvalidValue" or "MissingValue"),
                     error.RelatedLocation == null ? null : new[] { At(error.RelatedLocation) },
                     null,
-                    origin,
+                    DisplayPath(path)
+                        + (
+                            origin.StartsWith(path, StringComparison.Ordinal)
+                                ? origin.Substring(path.Length)
+                                : ""
+                        ),
                     error.Code,
                     message
                 )

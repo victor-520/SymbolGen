@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -10,7 +12,8 @@ namespace SymbolGen.Generator.Tests;
 /// <summary>
 /// 通过连续运行同一驱动检查文件级增量行为
 /// </summary>
-public sealed class GeneratorTests
+/// <param name="output">记录驱动测量结果的测试输出</param>
+public sealed class GeneratorTests(Xunit.Abstractions.ITestOutputHelper output)
 {
     #region Field
     /// <summary>
@@ -133,7 +136,7 @@ public sealed class GeneratorTests
     [InlineData("b/test.json", """[{"key":"X","value":1},{"key":"X","value":2}]""", "SG0007")]
     [InlineData("b/test.json", """[{"key":"X","value":"x"}]""", "SG0008")]
     [InlineData("b/test.json", """[{"key":"x-y","value":1}]""", "SG0009")]
-    [InlineData("b/test.xml", "<data/>", "SG0011")]
+    [InlineData("b/test.txt", "<data/>", "SG0011")]
     public void ReportsInputErrors(string path, string data, string id)
     {
         var run = Create(new Settings(new Options(("ValueType", "int"))), new Input(path, data))
@@ -215,6 +218,263 @@ public sealed class GeneratorTests
         Assert.Equal("SG0001", error.Id);
         Assert.Contains("ValueType", error.GetMessage());
         Assert.Empty(run.GeneratedTrees);
+    }
+    #endregion
+
+
+    #region XML 映射
+    /// <summary>
+    /// 验证跨父节点选择、混合字段、特殊字符和枚举输出
+    /// </summary>
+    [Fact]
+    public void GeneratesXmlEnum()
+    {
+        var data =
+            """<根><组><项 key="甲"><详情 code="1">中文 &amp; &lt;</详情></项></组><组><项 key="乙"><详情 code="2">结束</详情></项></组></根>""";
+        var settings = new Settings(
+            new Options(
+                ("Collection", "/根/组/项"),
+                ("NameField", "@key"),
+                ("ValueField", "详情/@code"),
+                ("DescriptionField", "详情,@key"),
+                ("Output", "Enum")
+            )
+        );
+        var driver = Create(settings, new Input("b/items.XML", data))
+            .RunGeneratorsAndUpdateCompilation(Host, out var compilation, out var errors);
+        Assert.Empty(errors);
+        Assert.Empty(
+            compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error)
+        );
+        var code = Assert.Single(Result(driver).GeneratedSources).SourceText.ToString();
+        Assert.Contains("enum Other", code);
+        Assert.Contains("甲 = 1", code);
+        Assert.Contains("乙 = 2", code);
+        Assert.Contains("中文 &amp; &lt;；甲", code);
+    }
+
+    /// <summary>
+    /// 校验错误编号、行定位及失败文件隔离
+    /// </summary>
+    /// <param name="row">第二行的 XML 片段</param>
+    /// <param name="id">预期诊断编号</param>
+    [Theory]
+    [InlineData("<i>", "SG0003")]
+    [InlineData("<i xmlns='urn:test'/>", "SG0003")]
+    [InlineData("<i xmlns:p='urn:test' p:key='k'/>", "SG0003")]
+    [InlineData("<i><key>X</key></i>", "SG0005")]
+    [InlineData("<i><key>X</key><value/><value/></i>", "SG0005")]
+    [InlineData("<i><key>X</key><value><v/></value></i>", "SG0005")]
+    [InlineData("<i><key> </key><value>1</value></i>", "SG0006")]
+    [InlineData("<i><key>X</key><value>1</value></i><i><key>X</key><value>2</value></i>", "SG0007")]
+    [InlineData("<i><key>X</key><value>abc</value></i>", "SG0008")]
+    public void ReportsXmlErrors(string row, string id)
+    {
+        var settings = new Settings(new Options(("Collection", "/r/i"), ("ValueType", "int")));
+        var run = Create(
+                settings,
+                new Input("a/data.json"),
+                new Input("b/data.xml", "<r>\n" + row + "</r>")
+            )
+            .RunGenerators(Host)
+            .GetRunResult();
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal(id, error.Id);
+        Assert.Equal(1, error.Location.GetLineSpan().StartLinePosition.Line);
+        Assert.Single(run.GeneratedTrees);
+        if (id == "SG0007")
+            Assert.True(
+                Assert.Single(error.AdditionalLocations).SourceSpan.Start
+                    < error.Location.SourceSpan.Start
+            );
+    }
+
+    /// <summary>
+    /// 拒绝空文档、实体声明及无效路径
+    /// </summary>
+    /// <param name="data">输入文本</param>
+    /// <param name="collection">绝对集合路径</param>
+    /// <param name="field">名称字段</param>
+    /// <param name="id">预期诊断编号</param>
+    [Theory]
+    [InlineData("", "/r", "key", "SG0003")]
+    [InlineData(
+        "<!DOCTYPE r [<!ENTITY e SYSTEM 'file:///missing'>]><r>&e;</r>",
+        "/r",
+        "key",
+        "SG0003"
+    )]
+    [InlineData("<!DOCTYPE r [<!ENTITY e 'ok'>]><r>&e;</r>", "/r", "key", "SG0003")]
+    [InlineData("<r/>", "/r/i", "key", "SG0004")]
+    [InlineData("<r/>", "//i", "key", "SG0004")]
+    [InlineData("<r/>", "/r", "@x/y", "SG0001")]
+    [InlineData("<r/>", "/r", "p:x", "SG0001")]
+    public void RejectsXmlInput(string data, string collection, string field, string id)
+    {
+        var settings = new Settings(new Options(("Collection", collection), ("NameField", field)));
+        var run = Create(settings, new Input("b/data.xml", data))
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal(id, Assert.Single(run.Diagnostics).Id);
+        Assert.Empty(run.GeneratedTrees);
+    }
+
+    /// <summary>
+    /// 同一目标类型不能同时由 JSON 与 XML 声明
+    /// </summary>
+    [Fact]
+    public void RejectsMixedTargets()
+    {
+        var run = Create(
+                new Settings(new Options(("ClassName", "Keys"))),
+                new Input("a/data.json"),
+                new Input("b/data.xml", "<r/>")
+            )
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal(2, run.Diagnostics.Length);
+        Assert.All(run.Diagnostics, d => Assert.Equal("SG0010", d.Id));
+        Assert.Empty(run.GeneratedTrees);
+    }
+    #endregion
+
+
+    #region CSV 映射
+    /// <summary>
+    /// 校验 BOM、跨行转义、说明和空字段编译后的值
+    /// </summary>
+    [Fact]
+    public void CompilesQuotedCsv()
+    {
+        var input = new Input(
+            "b/data.CSV",
+            "\uFEFF\r\nvalue,key,note\r\n\"中,\"\"文\"\"\r\n行\",A,\"注,释\"\r\n\n保留,B,"
+        );
+        var driver = Create(new Settings(new Options(("DescriptionField", "note"))), input)
+            .RunGeneratorsAndUpdateCompilation(Host, out var compilation, out var errors);
+        Assert.Empty(errors);
+        Assert.Contains(
+            "注,释",
+            Assert.Single(Result(driver).GeneratedSources).SourceText.ToString()
+        );
+        var type = compilation.GetTypeByMetadataName("Example.Other")!;
+        Assert.Equal(
+            "中,\"文\"\r\n行",
+            ((IFieldSymbol)Assert.Single(type.GetMembers("A"))).ConstantValue
+        );
+        Assert.Equal("保留", ((IFieldSymbol)Assert.Single(type.GetMembers("B"))).ConstantValue);
+    }
+
+    /// <summary>
+    /// 验证自定义分隔符及枚举输出
+    /// </summary>
+    /// <param name="delimiter">配置值</param>
+    /// <param name="separator">分隔字符</param>
+    [Theory]
+    [InlineData(";", ";")]
+    [InlineData("Semicolon", ";")]
+    [InlineData("|", "|")]
+    [InlineData(@"\t", "\t")]
+    public void GeneratesCsvEnum(string delimiter, string separator)
+    {
+        var input = new Input("b/data.csv", $"key{separator}value\rReady{separator}-1");
+        var run = Create(
+                new Settings(new Options(("Delimiter", delimiter), ("Output", "Enum"))),
+                input
+            )
+            .RunGenerators(Host);
+        var code = Assert.Single(Result(run).GeneratedSources).SourceText.ToString();
+        Assert.Contains("enum Other", code);
+        Assert.Contains("Ready = -1", code);
+    }
+
+    /// <summary>
+    /// 校验表头、列数、引号、空名称及溢出的诊断位置
+    /// </summary>
+    /// <param name="data">输入文本</param>
+    /// <param name="id">诊断编号</param>
+    /// <param name="offset">错误字符偏移</param>
+    [Theory]
+    [InlineData("", "SG0003", 0)]
+    [InlineData("key,value", "SG0004", 0)]
+    [InlineData("key,key", "SG0003", 4)]
+    [InlineData("key,", "SG0003", 4)]
+    [InlineData("key,Value", "SG0005", 0)]
+    [InlineData("key,value\nX", "SG0005", 11)]
+    [InlineData("key,value\nX,1,2", "SG0005", 14)]
+    [InlineData("key,value\n,1", "SG0006", 10)]
+    [InlineData("key,value\nX,", "SG0008", 12)]
+    [InlineData("key,value\nX,\"1,000\"", "SG0008", 12)]
+    [InlineData("key,value\nX,\"oops", "SG0003", 12)]
+    [InlineData("key,value\nX,a\"b", "SG0003", 13)]
+    [InlineData("key,value\nX,\"1\"x", "SG0003", 15)]
+    [InlineData("key,value\nX,1\nX,2", "SG0007", 14)]
+    [InlineData("key,value,extra\r\nA,1,\"多\r\n行\"\r\nB,2147483648,c", "SG0008", 31)]
+    public void ReportsCsvCells(string data, string id, int offset)
+    {
+        var run = Create(
+                new Settings(new Options(("ValueType", "int"))),
+                new Input("b/data.csv", data)
+            )
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Empty(run.GeneratedTrees);
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal(id, error.Id);
+        Assert.Equal(offset, error.Location.SourceSpan.Start);
+        if (id == "SG0007")
+            Assert.Equal(10, Assert.Single(error.AdditionalLocations).SourceSpan.Start);
+    }
+
+    /// <summary>
+    /// 名称和值沿用核心非空约束，空说明不影响生成
+    /// </summary>
+    /// <param name="field">空值的不同写法</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData("\"\"")]
+    [InlineData("   ")]
+    public void RejectsBlankCsvString(string field)
+    {
+        var run = Create(new Settings(), new Input("b/data.csv", "key,value\nA," + field))
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal("SG0008", Assert.Single(run.Diagnostics).Id);
+        Assert.Empty(run.GeneratedTrees);
+    }
+
+    /// <summary>
+    /// 拒绝多字符分隔符
+    /// </summary>
+    [Fact]
+    public void RejectsCsvDelimiter()
+    {
+        var run = Create(
+                new Settings(new Options(("Delimiter", "||"))),
+                new Input("b/data.csv", "key,value\nA,1")
+            )
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal("SG0001", Assert.Single(run.Diagnostics).Id);
+    }
+
+    /// <summary>
+    /// 无关列跨行时复用缓存，值变化时重新生成
+    /// </summary>
+    [Fact]
+    public void ReusesCsvOutput()
+    {
+        var first = new Input("b/data.csv", "other,key,value\nx,A,1");
+        var second = new Input(first.Path, "other,key,value\n\"x\ny\",A,1");
+        var driver = Create(new Settings(), first)
+            .RunGenerators(Host)
+            .ReplaceAdditionalText(first, second)
+            .RunGenerators(Host);
+        Assert.Equal([IncrementalStepRunReason.Cached], Reasons(driver, "Emit"));
+        driver = driver
+            .ReplaceAdditionalText(second, new Input(first.Path, "other,key,value\nx,A,2"))
+            .RunGenerators(Host);
+        Assert.Equal([IncrementalStepRunReason.Modified], Reasons(driver, "Emit"));
     }
     #endregion
 
@@ -301,6 +561,214 @@ public sealed class GeneratorTests
     #endregion
 
 
+    #region 稳定性与性能
+    /// <summary>
+    /// 错误定位期间文件不可读时保留原诊断，并回退到文件开头
+    /// </summary>
+    [Fact]
+    public void PreservesDiagnosticWhenRereadFails()
+    {
+        var file = new FaultingInput("b/bad.json", false, true);
+        var run = Create(new Settings(), file).RunGenerators(Host).GetRunResult();
+        Assert.Equal("SG0003", Assert.Single(run.Diagnostics).Id);
+        Assert.Empty(run.GeneratedTrees);
+    }
+
+    /// <summary>
+    /// 类型冲突时两条消息都不附加机器目录
+    /// </summary>
+    [Fact]
+    public void RedactsConflictPaths()
+    {
+        var path = Path.GetFullPath("private-dir/other.json");
+        var run = Create(
+                new Settings(new Options(("ClassName", "Keys")), path),
+                new Input("a/input.json"),
+                new Input(path)
+            )
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal(2, run.Diagnostics.Length);
+        Assert.All(
+            run.Diagnostics,
+            e =>
+            {
+                Assert.Equal("SG0010", e.Id);
+                Assert.DoesNotContain("private-dir", e.GetMessage());
+            }
+        );
+    }
+
+    /// <summary>
+    /// 兄弟对象可复用字段名，嵌套对象不能清空父对象的重复检测状态
+    /// </summary>
+    /// <param name="json">包含重复属性的嵌套输入</param>
+    [Theory]
+    [InlineData("""[{"key":"A","value":1},{"key":"B","inner":{"key":1},"key":"C","value":2}]""")]
+    [InlineData("""[{"key":"A","value":1,"items":[{"key":1},{"key":2,"key":3}]}]""")]
+    public void RejectsNestedDuplicates(string json)
+    {
+        var run = Create(new Settings(), new Input("a/invalid.json", json))
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal("SG0003", Assert.Single(run.Diagnostics).Id);
+        Assert.Empty(run.GeneratedTrees);
+    }
+
+    /// <summary>
+    /// 不读取未声明输入，单个文件发生读取异常时仍应生成其他文件
+    /// </summary>
+    /// <param name="denied">是否模拟拒绝访问</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void IsolatesReadFailure(bool denied)
+    {
+        var ignored = new FaultingInput("ignored.json", denied);
+        var bad = new FaultingInput("b/locked.json", denied);
+        var run = Create(new Settings(), ignored, bad, new Input("a/ok.json"))
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.Equal(0, ignored.Reads);
+        Assert.Equal(1, bad.Reads);
+        var error = Assert.Single(run.Diagnostics);
+        Assert.Equal("SG0002", error.Id);
+        Assert.DoesNotContain("private-detail", error.GetMessage());
+        Assert.Single(run.GeneratedTrees);
+    }
+
+    /// <summary>
+    /// 验证连续替换、错误恢复和删除后不会沿用上一版成员
+    /// </summary>
+    [Fact]
+    public void TracksRapidChanges()
+    {
+        var file = new Input("a/fast.json");
+        var driver = Create(new Settings(), file).RunGenerators(Host);
+        for (int i = 0; i < 100; i++)
+        {
+            var next = new Input(file.Path, i % 10 == 0 ? "[" : Data.Replace("red", "Key" + i));
+            driver = driver.ReplaceAdditionalText(file, next).RunGenerators(Host);
+            file = next;
+            if (i % 10 == 0)
+            {
+                Assert.Equal("SG0003", Assert.Single(driver.GetRunResult().Diagnostics).Id);
+                Assert.Empty(driver.GetRunResult().GeneratedTrees);
+            }
+            else
+            {
+                var code = Assert.Single(Result(driver).GeneratedSources).SourceText.ToString();
+                Assert.Contains($"string Key{i} =", code);
+                Assert.DoesNotContain($"string Key{i - 1} =", code);
+            }
+        }
+        Assert.Empty(
+            Result(driver.RemoveAdditionalTexts([file]).RunGenerators(Host)).GeneratedSources
+        );
+    }
+
+    /// <summary>
+    /// 诊断正文保留文件名和逻辑行，导航位置仍指向原文件
+    /// </summary>
+    [Fact]
+    public void KeepsAbsolutePathsOutOfMessage()
+    {
+        var path = System.IO.Path.GetFullPath("private-dir/sample.json");
+        var run = Create(new Settings(new Options(), path), new Input(path, "[{}]"))
+            .RunGenerators(Host)
+            .GetRunResult();
+        Assert.NotEmpty(run.Diagnostics);
+        Assert.All(
+            run.Diagnostics,
+            error =>
+            {
+                Assert.Equal(path, error.Location.GetLineSpan().Path);
+                Assert.Contains("sample.json", error.GetMessage());
+                Assert.DoesNotContain("private-dir", error.GetMessage());
+            }
+        );
+    }
+
+    /// <summary>
+    /// 对相同输入分别测量新驱动、命中缓存、无关字段和有效字段变化
+    /// </summary>
+    /// <param name="count">每份 JSON 的成员数</param>
+    /// <param name="multiple">是否保留另一份不变的同规模输入</param>
+    [Theory]
+    [InlineData(10, false)]
+    [InlineData(100, false)]
+    [InlineData(1000, false)]
+    [InlineData(10000, false)]
+    [InlineData(1000, true)]
+    public void MeasureDriver(int count, bool multiple)
+    {
+        var json =
+            "["
+            + string.Join(
+                ",",
+                Enumerable.Range(0, count).Select(i => Data[1..^1].Replace("red", "Key" + i))
+            )
+            + "]";
+        var file = new Input("a/keys.json", json);
+        var extra = new Input(file.Path, json.Replace("\"extra\":0", "\"extra\":9"));
+        var changed = new Input(file.Path, json.Replace("Key0\"", "Updated\""));
+        AdditionalText[] inputs = multiple ? [file, new Input("b/keys.json", json)] : [file];
+        var first = Create(new Settings(), inputs);
+        var initial = first.RunGenerators(Host);
+        var sources = Result(initial).GeneratedSources;
+        Assert.Equal(inputs.Length, sources.Length);
+        var size = sources.Sum(s => Encoding.UTF8.GetByteCount(s.SourceText.ToString()));
+        Measure("fresh", first, IncrementalStepRunReason.New);
+        Measure("same", initial, IncrementalStepRunReason.Cached);
+        Measure(
+            "unused",
+            initial.ReplaceAdditionalText(file, extra),
+            IncrementalStepRunReason.Cached
+        );
+        Measure(
+            "edit",
+            initial.ReplaceAdditionalText(file, changed),
+            IncrementalStepRunReason.Modified
+        );
+
+        void Measure(string mode, GeneratorDriver driver, IncrementalStepRunReason expected)
+        {
+            var runs = Environment.GetEnvironmentVariable("SYMBOLGEN_PROFILE") == "1" ? 7 : 1;
+            var elapsed = new List<double>();
+            var allocated = new List<long>();
+            var current = driver.RunGenerators(Host);
+            for (int i = 0; i < runs; i++)
+            {
+                var memory = GC.GetAllocatedBytesForCurrentThread();
+                var start = Stopwatch.GetTimestamp();
+                current = driver.RunGenerators(Host);
+                var ms = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                var bytes = GC.GetAllocatedBytesForCurrentThread() - memory;
+                elapsed.Add(ms);
+                allocated.Add(bytes);
+            }
+            var emit = Reasons(current, "Emit");
+            Assert.Equal(expected, emit[0]);
+            if (multiple && mode != "fresh")
+                Assert.Equal(IncrementalStepRunReason.Cached, emit[1]);
+            if (mode == "edit")
+                Assert.Contains(
+                    "string Updated =",
+                    Result(current).GeneratedSources[0].SourceText.ToString()
+                );
+            else
+                Assert.True(
+                    sources[0]
+                        .SourceText.ContentEquals(Result(current).GeneratedSources[0].SourceText)
+                );
+            output.WriteLine(
+                $"PROFILE {count}x{inputs.Length} {mode} {elapsed.Order().ElementAt(runs / 2):F3} {allocated.Order().ElementAt(runs / 2)} {size} {string.Join(",", Reasons(current, "Parse"))} {string.Join(",", emit)}"
+            );
+        }
+    }
+    #endregion
+
+
     #region 驱动与跟踪
     /// <summary>
     /// 为当前输入启用 Roslyn 增量跟踪
@@ -345,6 +813,40 @@ public sealed class GeneratorTests
 
     #region 嵌套类型
     /// <summary>
+    /// 记录读取次数并模拟宿主文件错误
+    /// </summary>
+    /// <param name="path">逻辑路径</param>
+    /// <param name="denied">是否模拟权限不足</param>
+    /// <param name="failOnReread">首次返回无效快照，定位时再抛出异常</param>
+    private sealed class FaultingInput(string path, bool denied, bool failOnReread = false)
+        : AdditionalText
+    {
+        #region Prop
+        /// <summary>
+        /// 宿主实际请求快照的次数
+        /// </summary>
+        internal int Reads { get; private set; }
+        #endregion
+
+
+        #region Override AdditionalText
+        /// <inheritdoc />
+        public override string Path => path;
+
+        /// <inheritdoc />
+        public override SourceText? GetText(CancellationToken cancellationToken = default)
+        {
+            Reads++;
+            if (failOnReread && Reads == 1)
+                return SourceText.From("[");
+            if (denied)
+                throw new UnauthorizedAccessException("private-detail");
+            throw new IOException("private-detail");
+        }
+        #endregion
+    }
+
+    /// <summary>
     /// 模拟宿主提供的文本和读取失败
     /// </summary>
     /// <param name="path">文件标识</param>
@@ -368,7 +870,9 @@ public sealed class GeneratorTests
     /// 按路径分配测试配置，未声明的文件不提供元数据
     /// </summary>
     /// <param name="second">第二组输入的覆盖配置</param>
-    private sealed class Settings(Options? second = null) : AnalyzerConfigOptionsProvider
+    /// <param name="additionalPath">按第二组配置启用的附加路径</param>
+    private sealed class Settings(Options? second = null, string? additionalPath = null)
+        : AnalyzerConfigOptionsProvider
     {
         #region Override AnalyzerConfigOptionsProvider
         /// <inheritdoc />
@@ -381,7 +885,8 @@ public sealed class GeneratorTests
         public override AnalyzerConfigOptions GetOptions(AdditionalText text) =>
             text.Path.StartsWith("a/", StringComparison.Ordinal)
                 ? new Options(("ClassName", "Keys"))
-            : text.Path.StartsWith("b/", StringComparison.Ordinal) ? second ?? new Options()
+            : text.Path == additionalPath || text.Path.StartsWith("b/", StringComparison.Ordinal)
+                ? second ?? new Options()
             : GlobalOptions;
         #endregion
     }

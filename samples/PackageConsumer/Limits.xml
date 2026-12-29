@@ -1,0 +1,5 @@
+<Config>
+  <Limits>
+    <Limit><Name>Maximum</Name><Value>120</Value></Limit>
+  </Limits>
+</Config>

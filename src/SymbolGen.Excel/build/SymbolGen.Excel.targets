@@ -1,0 +1,35 @@
+<Project>
+  <ItemGroup>
+    <UpToDateCheckInput Include="@(SymbolGen->WithMetadataValue('Extension', '.xlsx'))" />
+  </ItemGroup>
+
+  <Target Name="SymbolGenConvertExcel" BeforeTargets="GenerateMSBuildEditorConfigFileShouldRun;GenerateMSBuildEditorConfigFile;CoreCompile"
+          Condition="'$(IsCrossTargetingBuild)' != 'true'">
+    <PropertyGroup>
+      <_SgDirectory>$(IntermediateOutputPath)SymbolGen.Excel/$(MSBuildProjectName)/$(TargetFramework)/</_SgDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+      <_SgWorkbook Include="@(SymbolGen)" Condition="'%(SymbolGen.Extension)' == '.xlsx'">
+        <Key>$([MSBuild]::StableStringHash('%(SymbolGen.FullPath)'))</Key>
+      </_SgWorkbook>
+      <_SgOriginal Include="@(AdditionalFiles)" Condition="'%(AdditionalFiles.Extension)' == '.xlsx' and '%(AdditionalFiles.SymbolGenEnabled)' == 'true'">
+        <Key>$([MSBuild]::StableStringHash('%(AdditionalFiles.FullPath)'))</Key>
+      </_SgOriginal>
+    </ItemGroup>
+    <Error Condition="'@(_SgWorkbook)' != '' and '@(_SgOriginal)' == ''" Code="SGX001" Text="请直接引用 SymbolGen 主包。" />
+    <MakeDir Directories="$(_SgDirectory)" Condition="'@(_SgWorkbook)' != ''" />
+    <WriteLinesToFile File="$(_SgDirectory)inputs.txt" Condition="'@(_SgWorkbook)' != ''"
+                      Lines="@(_SgWorkbook->'%(Key)|%(FullPath)|%(HeaderRow)|%(SheetName)')"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+    <Exec Condition="'@(_SgWorkbook)' != ''" WorkingDirectory="$(_SgDirectory)"
+          Command="dotnet &quot;$(MSBuildThisFileDirectory)../tools/net8.0/SymbolGen.Excel.dll&quot;"
+          StdOutEncoding="UTF-8" StdErrEncoding="UTF-8" />
+    <ItemGroup Condition="'@(_SgWorkbook)' != ''">
+      <AdditionalFiles Remove="@(_SgOriginal)" />
+      <AdditionalFiles Include="@(_SgOriginal->'$(_SgDirectory)%(Key).json')">
+        <SymbolGenCollection></SymbolGenCollection>
+      </AdditionalFiles>
+      <FileWrites Include="$(_SgDirectory)inputs.txt;@(_SgWorkbook->'$(_SgDirectory)%(Key).json')" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -1,0 +1,22 @@
+<Project ToolsVersion="Current" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <Import Project="$(MSBuildExtensionsPath)/$(MSBuildToolsVersion)/Microsoft.Common.props" />
+  <PropertyGroup>
+    <ProjectGuid>{44696271-9FB5-46C4-99D7-25794B91B62E}</ProjectGuid>
+    <AssemblyName>Legacy</AssemblyName>
+    <OutputType>Exe</OutputType>
+    <TargetFrameworkVersion>v4.7.2</TargetFrameworkVersion>
+    <OutputPath>bin/$(Configuration)/</OutputPath>
+    <RestoreProjectStyle>PackageReference</RestoreProjectStyle>
+    <Optimize Condition="'$(Configuration)' == 'Release'">true</Optimize>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Core" />
+  </ItemGroup>
+  <Import Project="../Inputs.props" />
+  <ItemGroup Condition="'$(ExplicitSymbolGenAnalyzer)' == 'true'">
+    <PackageReference Update="SymbolGen" GeneratePathProperty="true" />
+    <Analyzer Include="$(PkgSymbolGen)/analyzers/dotnet/cs/*.dll" Condition="'$(PkgSymbolGen)' != ''" />
+  </ItemGroup>
+  <Import Project="$(MSBuildToolsPath)/Microsoft.CSharp.targets" />
+</Project>

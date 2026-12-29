@@ -1,0 +1,29 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <LangVersion>5</LangVersion>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NuGetAudit>false</NuGetAudit>
+    <SymbolGenNamespace>Probe</SymbolGenNamespace>
+    <UseSharedCompilation>false</UseSharedCompilation>
+    <DataRoot Condition="'$(DataRoot)' == ''">$(MSBuildThisFileDirectory)../../samples/</DataRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)Probe.cs" />
+    <Compile Include="$(DataRoot)Cli/Generated/Keys.g.cs" />
+    <PackageReference Include="SymbolGen" Version="0.1.0-local.p10.1" PrivateAssets="all" />
+    <PackageReference Include="SymbolGen.Excel" Version="0.1.0-local.p11.1" PrivateAssets="all" />
+    <SymbolGen Include="$(DataRoot)PackageConsumer/Keys.json" ClassName="Keys"
+               NameField="Name" ValueField="Value" />
+    <SymbolGen Include="$(DataRoot)PackageConsumer/States.xml" Collection="/States/State"
+               ClassName="State" NameField="@Name" ValueField="Code" OutputKind="Enum" />
+    <SymbolGen Include="$(DataRoot)PackageConsumer/ErrorCodes.csv" ClassName="Codes"
+               NameField="Name" ValueField="Code" ValueType="int" DescriptionField="Message" />
+    <SymbolGen Include="$(DataRoot)ExcelConsumer/States.xlsx" SheetName="状态"
+               ClassName="Mode" NameField="Key" ValueField="Value" OutputKind="Enum" />
+    <SymbolGen Include="$(DataRoot)ExcelConsumer/ErrorCodes.xlsx" SheetName="故障码" HeaderRow="2"
+               ClassName="Errors" NameField="Name" ValueField="Code" ValueType="int" />
+  </ItemGroup>
+</Project>

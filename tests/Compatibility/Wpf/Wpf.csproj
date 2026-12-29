@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Inputs.props" />
+  <PropertyGroup>
+    <TargetFrameworks>net472;net8.0-windows;net10.0-windows</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <DefineConstants>$(DefineConstants);WINDOW_PROBE</DefineConstants>
+  </PropertyGroup>
+</Project>

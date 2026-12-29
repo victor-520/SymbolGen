@@ -1,0 +1,3 @@
+﻿Name,Code,Message
+MotorTimeout,1001,"电机超时,请检查"
+CylinderTimeout,1002,气缸超时

@@ -4,7 +4,7 @@ Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 SG0001 | SymbolGen | Error | 配置无效或输入重复
 SG0002 | SymbolGen | Error | 无法读取输入
-SG0003 | SymbolGen | Error | JSON 格式错误或属性重复
+SG0003 | SymbolGen | Error | 输入格式错误或属性重复
 SG0004 | SymbolGen | Error | 集合缺失、为空或类型错误
 SG0005 | SymbolGen | Error | 成员或字段缺失、格式无效
 SG0006 | SymbolGen | Error | 成员名称为空

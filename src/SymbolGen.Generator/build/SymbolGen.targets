@@ -12,7 +12,9 @@
       <SymbolGenValueField Condition="'%(SymbolGen.ValueField)' == ''">$(SymbolGenValueField)</SymbolGenValueField>
       <SymbolGenValueField Condition="'%(SymbolGen.ValueField)' != ''">%(SymbolGen.ValueField)</SymbolGenValueField>
       <SymbolGenCollection Condition="'%(SymbolGen.Collection)' == ''">$(SymbolGenCollection)</SymbolGenCollection>
+      <SymbolGenDelimiter Condition="'%(SymbolGen.Delimiter)' == ''">$(SymbolGenDelimiter)</SymbolGenDelimiter>
       <SymbolGenCollection Condition="'%(SymbolGen.Collection)' != ''">%(SymbolGen.Collection)</SymbolGenCollection>
+      <SymbolGenDelimiter Condition="'%(SymbolGen.Delimiter)' != ''">%(SymbolGen.Delimiter)</SymbolGenDelimiter>
       <SymbolGenDescriptionField Condition="'%(SymbolGen.DescriptionField)' == ''">$(SymbolGenDescriptionField)</SymbolGenDescriptionField>
       <SymbolGenDescriptionField Condition="'%(SymbolGen.DescriptionField)' != ''">%(SymbolGen.DescriptionField)</SymbolGenDescriptionField>
       <SymbolGenValueType Condition="'%(SymbolGen.ValueType)' == ''">$(SymbolGenValueType)</SymbolGenValueType>
@@ -28,6 +30,7 @@
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenNameField" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenValueField" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenCollection" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenDelimiter" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenDescriptionField" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenValueType" />
     <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenNameStyle" />

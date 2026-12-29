@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <IsPackable>true</IsPackable>
+    <PackageVersion>0.1.0-local.p11.1</PackageVersion>
+    <Description>Convert xlsx sheets to SymbolGen inputs before compilation.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackExcelTool</TargetsForTfmSpecificContentInPackage>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DataKit.Excel" PrivateAssets="all" />
+    <None Update="build/SymbolGen.Excel.targets" Pack="true" PackagePath="build/SymbolGen.Excel.targets" />
+    <None Update="README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <Target Name="PackExcelTool" DependsOnTargets="ResolveReferences">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(TargetPath);$(TargetDir)$(AssemblyName).deps.json;$(TargetDir)$(AssemblyName).runtimeconfig.json;@(ReferenceCopyLocalPaths)"
+                              PackagePath="tools/net8.0/" />
+    </ItemGroup>
+  </Target>
+</Project>
