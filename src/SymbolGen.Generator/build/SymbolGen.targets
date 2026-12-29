@@ -1,0 +1,45 @@
+<Project>
+  <ItemGroup>
+    <AdditionalFiles Include="@(SymbolGen->'%(Identity)')" Exclude="@(AdditionalFiles)" />
+    <AdditionalFiles Update="@(SymbolGen)">
+      <SymbolGenEnabled>true</SymbolGenEnabled>
+      <SymbolGenNamespace Condition="'%(SymbolGen.Namespace)' == ''">$(SymbolGenNamespace)</SymbolGenNamespace>
+      <SymbolGenNamespace Condition="'%(SymbolGen.Namespace)' != ''">%(SymbolGen.Namespace)</SymbolGenNamespace>
+      <SymbolGenClassName Condition="'%(SymbolGen.ClassName)' == ''">$(SymbolGenClassName)</SymbolGenClassName>
+      <SymbolGenClassName Condition="'%(SymbolGen.ClassName)' != ''">%(SymbolGen.ClassName)</SymbolGenClassName>
+      <SymbolGenNameField Condition="'%(SymbolGen.NameField)' == ''">$(SymbolGenNameField)</SymbolGenNameField>
+      <SymbolGenNameField Condition="'%(SymbolGen.NameField)' != ''">%(SymbolGen.NameField)</SymbolGenNameField>
+      <SymbolGenValueField Condition="'%(SymbolGen.ValueField)' == ''">$(SymbolGenValueField)</SymbolGenValueField>
+      <SymbolGenValueField Condition="'%(SymbolGen.ValueField)' != ''">%(SymbolGen.ValueField)</SymbolGenValueField>
+      <SymbolGenCollection Condition="'%(SymbolGen.Collection)' == ''">$(SymbolGenCollection)</SymbolGenCollection>
+      <SymbolGenCollection Condition="'%(SymbolGen.Collection)' != ''">%(SymbolGen.Collection)</SymbolGenCollection>
+      <SymbolGenDescriptionField Condition="'%(SymbolGen.DescriptionField)' == ''">$(SymbolGenDescriptionField)</SymbolGenDescriptionField>
+      <SymbolGenDescriptionField Condition="'%(SymbolGen.DescriptionField)' != ''">%(SymbolGen.DescriptionField)</SymbolGenDescriptionField>
+      <SymbolGenValueType Condition="'%(SymbolGen.ValueType)' == ''">$(SymbolGenValueType)</SymbolGenValueType>
+      <SymbolGenValueType Condition="'%(SymbolGen.ValueType)' != ''">%(SymbolGen.ValueType)</SymbolGenValueType>
+      <SymbolGenNameStyle Condition="'%(SymbolGen.NameStyle)' == ''">$(SymbolGenNameStyle)</SymbolGenNameStyle>
+      <SymbolGenNameStyle Condition="'%(SymbolGen.NameStyle)' != ''">%(SymbolGen.NameStyle)</SymbolGenNameStyle>
+      <SymbolGenOutput Condition="'%(SymbolGen.OutputKind)' == ''">$(SymbolGenOutputKind)</SymbolGenOutput>
+      <SymbolGenOutput Condition="'%(SymbolGen.OutputKind)' != ''">%(SymbolGen.OutputKind)</SymbolGenOutput>
+    </AdditionalFiles>
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenEnabled" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenNamespace" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenClassName" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenNameField" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenValueField" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenCollection" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenDescriptionField" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenValueType" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenNameStyle" />
+    <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="SymbolGenOutput" />
+  </ItemGroup>
+
+  <Target Name="SymbolGenCheckInputs" BeforeTargets="GenerateMSBuildEditorConfigFile;CoreCompile"
+          Condition="'@(SymbolGen)' != ''">
+    <RemoveDuplicates Inputs="@(SymbolGen->'%(FullPath)')">
+      <Output TaskParameter="HadAnyDuplicates" PropertyName="_SymbolGenDuplicate" />
+    </RemoveDuplicates>
+    <Error File="$(MSBuildProjectFullPath)" Condition="'$(_SymbolGenDuplicate)' == 'true'" Code="SG0001"
+           Text="同一文件只能配置一次 SymbolGen，请检查输入 @(SymbolGen, '、')" />
+  </Target>
+</Project>
