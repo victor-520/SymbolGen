@@ -1,0 +1,8 @@
+<Project>
+  <PropertyGroup Condition="'$(UseWPF)' == 'true' and $([System.String]::Copy('$(MSBuildProjectName)').EndsWith('_wpftmp'))">
+    <RunAnalyzers Condition="'$(RunAnalyzers)' == ''">false</RunAnalyzers>
+  </PropertyGroup>
+  <Target Name="ReportSymbolInputs" BeforeTargets="CoreCompile" Condition="'$(TraceSymbolInputs)' == 'true'">
+    <Message Importance="high" Text="$(MSBuildProjectName) RunAnalyzers=$(RunAnalyzers) DesignTime=$(DesignTimeBuild) @(AdditionalFiles->'%(Identity) %(SymbolGenEnabled) %(SymbolGenNamespace).%(SymbolGenClassName) %(SymbolGenCollection) %(SymbolGenNameField) %(SymbolGenValueField)')" />
+  </Target>
+</Project>

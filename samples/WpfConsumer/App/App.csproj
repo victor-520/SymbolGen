@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SymbolGen" Version="0.1.0-local.p7.1" PrivateAssets="all" />
+    <ProjectReference Include="../Shared/Shared.csproj" />
+    <EmbeddedResource Include="ThemeColors.json" />
+    <SymbolGen Include="ThemeColors.json" Namespace="Probe" ClassName="ThemeKeys"
+               Collection="Colors" NameField="Key" ValueField="Key" NameStyle="PascalCase" />
+  </ItemGroup>
+</Project>

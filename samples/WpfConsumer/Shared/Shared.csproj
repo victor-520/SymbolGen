@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SymbolGen" Version="0.1.0-local.p7.1" PrivateAssets="all" />
+    <SymbolGen Include="Shared.json" Namespace="Shared" ClassName="Keys" NameField="Name" ValueField="Value" />
+  </ItemGroup>
+</Project>
